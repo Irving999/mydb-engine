@@ -2,13 +2,13 @@
 #define STORAGE_FORMAT_H
 
 #define PAGE_SIZE 4096
+#define DATABASE_VERSION 3
 
 #include <stdint.h>
 
 struct db_header {
     uint8_t magic[4];
     uint16_t version;
-    uint32_t page_count;
     uint32_t next_id;
 };
 

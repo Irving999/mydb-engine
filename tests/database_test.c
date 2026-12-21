@@ -18,6 +18,7 @@ struct pager setup_db(void) {
 
     assert(open_database(&pager, "test.db") == 0);
 
+    assert(pager.page_count == 1);
     return pager;
 }
 
@@ -29,26 +30,31 @@ void close_db(struct pager *pager) {
 
 
 void test_user_insertion(struct pager *pager) {
-    uint32_t capacity =
+    int capacity =
         (PAGE_SIZE - sizeof(struct page_header))
         / sizeof(struct slot);
 
     // Fill the first page completely.
-    for (uint32_t i = 0; i < capacity; i++) {
+    for (int i = 0; i < capacity; i++) {
         assert(create_user(pager, "Alice", 21) == 0);
     }
 
-    assert(pager->page_count == 1);
+    assert(pager->page_count == 2);
 
     // Inserting another user must allocate a second page.
     assert(create_user(pager, "Bob", 25) == 0);
-    assert(pager->page_count == 2);
+    assert(pager->page_count == 3);
+
+    // Reopening must recover the header page and both data pages.
+    assert(close_database(pager) == 0);
+    assert(open_database(pager, "test.db") == 0);
+    assert(pager->page_count == 3);
 
     unsigned char page[PAGE_SIZE];
     struct slot record;
 
     // Verify the last user in the first page.
-    assert(read_page(pager, 0, page) == 0);
+    assert(read_page(pager, 1, page) == 0);
     assert(page_get_slot(page, capacity - 1, &record) == 0);
     assert(record.user.id == capacity);
     assert(strcmp(record.user.name, "Alice") == 0);
@@ -56,7 +62,7 @@ void test_user_insertion(struct pager *pager) {
     assert(record.active == 1);
 
     // Verify the first user in the second page.
-    assert(read_page(pager, 1, page) == 0);
+    assert(read_page(pager, 2, page) == 0);
     assert(page_get_slot(page, 0, &record) == 0);
     assert(record.user.id == capacity + 1);
     assert(strcmp(record.user.name, "Bob") == 0);
@@ -73,12 +79,12 @@ void test_find_user(struct pager *pager) {
     // Searching an empty database should fail.
     assert(find_user(pager, 1, &result) != 0);
 
-    uint32_t capacity =
+    int capacity =
         (PAGE_SIZE - sizeof(struct page_header))
         / sizeof(struct slot);
 
     // Fill the first page.
-    for (uint32_t i = 0; i < capacity; i++) {
+    for (int i = 0; i < capacity; i++) {
         assert(create_user(pager, "Alice", 21) == 0);
     }
 
@@ -87,7 +93,7 @@ void test_find_user(struct pager *pager) {
 
     // Verify a record in the first page.
     assert(find_user(pager, 1, &result) == 0);
-    assert(result.page_id == 0);
+    assert(result.page_id == 1);
     assert(result.slot_index == 0);
     assert(result.slot.user.id == 1);
     assert(strcmp(result.slot.user.name, "Alice") == 0);
@@ -95,7 +101,7 @@ void test_find_user(struct pager *pager) {
 
     // Verify a record in the second page.
     assert(find_user(pager, capacity + 1, &result) == 0);
-    assert(result.page_id == 1);
+    assert(result.page_id == 2);
     assert(result.slot_index == 0);
     assert(result.slot.user.id == capacity + 1);
     assert(strcmp(result.slot.user.name, "Bob") == 0);
@@ -115,7 +121,7 @@ void test_find_inactive_user(struct pager *pager) {
     unsigned char page[PAGE_SIZE];
     struct slot slot;
 
-    assert(read_page(pager, 0, page) == 0);
+    assert(read_page(pager, 1, page) == 0);
     assert(page_get_slot(page, 0, &slot) == 0);
 
     // Simulate logical deletion.
@@ -123,7 +129,7 @@ void test_find_inactive_user(struct pager *pager) {
     memcpy(page + sizeof(struct page_header),
            &slot, sizeof(slot));
 
-    assert(write_page(pager, 0, page) == 0);
+    assert(write_page(pager, 1, page) == 0);
 
     // Inactive records should not be returned.
     struct search_result result;
@@ -161,7 +167,7 @@ void test_update_user_age(struct pager *pager) {
     assert(strcmp(result.slot.user.name, "Charlie") == 0);
 
     // Updating must not allocate another page.
-    assert(pager->page_count == 1);
+    assert(pager->page_count == 2);
 
     printf("Update user age test passed!\n");
 }
@@ -183,7 +189,7 @@ void test_invalid_user_updates(struct pager *pager) {
     assert(find_user(pager, 1, &result) == 0);
     assert(result.slot.user.age == 21);
     assert(strcmp(result.slot.user.name, "Alice") == 0);
-    assert(pager->page_count == 1);
+    assert(pager->page_count == 2);
 
     printf("Invalid user updates test passed!\n");
 }
@@ -221,7 +227,7 @@ void test_delete_user(struct pager *pager) {
     unsigned char buffer[PAGE_SIZE];
     struct slot slot;
 
-    assert(read_page(pager, 0, buffer) == 0);
+    assert(read_page(pager, 1, buffer) == 0);
     assert(page_get_slot(buffer, 1, &slot) == 0);
 
     assert(slot.active == 0);
@@ -234,7 +240,7 @@ void test_delete_user(struct pager *pager) {
     memcpy(&slot_count, buffer, sizeof(slot_count));
 
     assert(slot_count == 3);
-    assert(pager->page_count == 1);
+    assert(pager->page_count == 2);
 
     printf("Delete user test passed!\n");
 }

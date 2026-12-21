@@ -4,7 +4,6 @@
 #include <assert.h>
 #include <sys/stat.h>
 #include <stdint.h>
-#include <stddef.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -14,15 +13,6 @@ struct pager setup_db(void) {
     int fd = open("test.db", O_CREAT | O_RDWR | O_TRUNC, 0644);
 
     assert(fd != -1);
-
-    struct db_header header = {
-        .magic = {0x4D, 0x59, 0x44, 0x42},
-        .version = 2,
-        .next_id = 1,
-        .page_count = 0
-    };
-
-    assert(write(fd, &header, sizeof(header)) == sizeof(header));
 
     struct pager pager = {
         .fd = fd,
@@ -39,6 +29,14 @@ void close_db(int fd) {
 }
 
 
+static void assert_page_count(const struct pager *pager, uint32_t expected) {
+    struct stat st;
+    assert(fstat(pager->fd, &st) == 0);
+    assert(st.st_size == (off_t)expected * PAGE_SIZE);
+    assert(pager->page_count == expected);
+}
+
+
 void test_allocation_once(struct pager *pager) {
     // Allocate one page
     unsigned char page[PAGE_SIZE];
@@ -47,12 +45,7 @@ void test_allocation_once(struct pager *pager) {
     assert(allocate_page(pager, page) == 0);
 
     // Verify disk and memory page count increases
-    uint32_t page_count;
-
-    assert(lseek(pager->fd, offsetof(struct db_header, page_count), SEEK_SET) != -1);
-    assert(read(pager->fd, &page_count, sizeof(page_count)) == sizeof(page_count));
-    assert(page_count == 1);
-    assert(pager->page_count == 1);
+    assert_page_count(pager, 1);
 
     // Ensure contents of page do not change
     unsigned char buffer[PAGE_SIZE];
@@ -76,12 +69,7 @@ void test_multiple_allocations(struct pager *pager) {
     assert(allocate_page(pager, page2) == 0);
 
     // Verify page count increases accordingly
-    uint32_t page_count;
-
-    assert(lseek(pager->fd, offsetof(struct db_header, page_count), SEEK_SET) != -1);
-    assert(read(pager->fd, &page_count, sizeof(page_count)) == sizeof(page_count));
-    assert(page_count == 2);
-    assert(pager->page_count == 2);
+    assert_page_count(pager, 2);
 
     // Verify contents remain unchanged
     unsigned char buffer1[PAGE_SIZE];
@@ -120,12 +108,7 @@ void test_page_overwrite(struct pager *pager) {
     assert(memcmp(buffer, page, PAGE_SIZE) == 0);
 
     // Verify overwriting does not change disk and memory page count
-    uint32_t page_count;
-
-    assert(lseek(pager->fd, offsetof(struct db_header, page_count), SEEK_SET) != -1);
-    assert(read(pager->fd, &page_count, sizeof(page_count)) == sizeof(page_count));
-    assert(page_count == 2);
-    assert(pager->page_count == 2);
+    assert_page_count(pager, 2);
 
     printf("Page overwrite test passed!\n");
 }
@@ -154,21 +137,7 @@ void test_invalid_page_is_rejected(struct pager *pager) {
     assert(memcmp(page, buffer, PAGE_SIZE) == 0);
 
     // Verify that rejected operations did not change metadata.
-    uint32_t page_count;
-
-    assert(lseek(pager->fd,
-        offsetof(struct db_header, page_count), SEEK_SET) != -1);
-
-    assert(read(pager->fd, &page_count, sizeof(page_count))
-        == sizeof(page_count));
-
-    assert(page_count == 1);
-    assert(pager->page_count == 1);
-
-    // Verify that invalid writes did not extend the file.
-    struct stat st;
-    assert(fstat(pager->fd, &st) == 0);
-    assert(st.st_size == (off_t)(sizeof(struct db_header) + PAGE_SIZE));
+    assert_page_count(pager, 1);
 
     printf("Invalid page tests passed!\n");
 }
@@ -192,14 +161,8 @@ void test_persistence(struct pager *pager) {
     int fd = open("test.db", O_RDWR);
     assert(fd != -1);
 
-    // Recover metadata from the database file.
-    struct db_header header;
-    assert(read(fd, &header, sizeof(header)) == sizeof(header));
-    assert(header.page_count == 2);
-
-    // Reconstruct the pager using persisted metadata.
     pager->fd = fd;
-    pager->page_count = header.page_count;
+    assert_page_count(pager, 2);
 
     // Verify the first page survived.
     memset(page, 'A', PAGE_SIZE);

@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static int next_id = 1;
 
@@ -55,8 +56,8 @@ int create_user(struct pager *pager, const char *name, int age) {
 
     enum page_insert_status status;
 
-    // Create new page if page count is zero
-    if (pager->page_count == 0) {
+    // Create the first data page when only the header exists
+    if (pager->page_count == 1) {
         status = page_insert_slot(new_page, &slot);
 
         if (status == PAGE_INSERT_ERROR) {
@@ -111,7 +112,7 @@ int find_user(struct pager *pager, int user_id, struct search_result *result) {
     struct slot slot;
 
     // Find page user belongs to
-    for (uint32_t page_id = 0; page_id < pager->page_count; page_id++) {
+    for (uint32_t page_id = 1; page_id < pager->page_count; page_id++) {
         if (read_page(pager, page_id, buffer) != 0) {
             fprintf(stderr, "error reading page\n");
             return 1;
@@ -218,7 +219,7 @@ int delete_user(struct pager *pager, int user_id) {
 int get_all_users(struct pager *pager) {
     bool found_user = false;
 
-    for (uint32_t page_index = 0; page_index < pager->page_count; page_index++) {
+    for (uint32_t page_index = 1; page_index < pager->page_count; page_index++) {
         unsigned char buffer[PAGE_SIZE];
 
         if (read_page(pager, page_index, buffer) != 0) {
@@ -268,16 +269,22 @@ int initialize_database(const char *filename) {
 
     struct db_header header = {
         .magic = {0x4D, 0x59, 0x44, 0x42},
-        .version = 2,
-        .page_count = 0,
+        .version = DATABASE_VERSION,
         .next_id = 1
     };
 
-    if (write(fd, &header, sizeof(header)) != sizeof(header)) {
-        fprintf(stderr, "error declaring header\n");
+    unsigned char buffer[PAGE_SIZE] = {0};
+
+    memcpy(buffer, &header, sizeof(header));
+
+    struct pager pager = {
+        .fd = fd,
+        .page_count = 0
+    };
+
+    if (allocate_page(&pager, buffer) != 0) {
         close(fd);
         unlink(filename);
-
         return 1;
     }
 
@@ -296,30 +303,54 @@ int open_database(struct pager *pager, const char *filename) {
         return 1;
     }
 
-    // Validate database header from file
-    struct db_header header;
+    // Derive page count
+    struct stat file_info;
 
-    if (read(fd, &header, sizeof(header)) != sizeof(header)) {
-        fprintf(stderr, "invalid header\n");
+    if (fstat(fd, &file_info) == -1) {
+        perror("fstat");
         close(fd);
-
         return 1;
     }
 
+    if (file_info.st_size < PAGE_SIZE || file_info.st_size % PAGE_SIZE != 0) {
+        close(fd);
+        return 1;
+    }
+
+    // Validate database
+    uintmax_t page_count = file_info.st_size / PAGE_SIZE;
+
+    if (page_count > UINT32_MAX) {
+        fprintf(stderr, "database exceeds page limit\n");
+        close(fd);
+        return 1;
+    }
+
+    struct pager loaded_pager = {
+        .fd = fd,
+        .page_count = (uint32_t)page_count
+    };
+
+    unsigned char buffer[PAGE_SIZE];
+
+    if (read_page(&loaded_pager, 0, buffer) != 0) {
+        close(fd);
+        return 1;
+    }
+    
+    struct db_header header;
+    memcpy(&header, buffer, sizeof(header));
+
     uint8_t magic[] = {0x4D, 0x59, 0x44, 0x42};
 
-    if (memcmp(header.magic, magic, sizeof(magic)) != 0 || header.version != 2) {
-        fprintf(stderr, "incorrect filetype\n");
+    if (memcmp(header.magic, magic, sizeof(magic)) != 0 || header.version != DATABASE_VERSION) {
+        fprintf(stderr, "incorrect filetype or version\n");
         close(fd);
-        
         return 1;
     }
 
     next_id = header.next_id;
-
-    // Load pager
-    pager->fd = fd;
-    pager->page_count = header.page_count;
+    *pager = loaded_pager;
 
     return 0;
 }

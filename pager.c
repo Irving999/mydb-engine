@@ -11,7 +11,7 @@ int read_page(struct pager *pager, uint32_t page_id, unsigned char *page) {
         return 1;
     }
 
-    off_t offset = sizeof(struct db_header) + PAGE_SIZE * page_id;
+    off_t offset = PAGE_SIZE * (off_t)page_id;
 
     if (lseek(pager->fd, offset, SEEK_SET) == -1) {
         perror("lseek");
@@ -19,7 +19,7 @@ int read_page(struct pager *pager, uint32_t page_id, unsigned char *page) {
     }
 
     if (read(pager->fd, page, PAGE_SIZE) != PAGE_SIZE) {
-        fprintf(stderr, "error reading bytes");
+        fprintf(stderr, "error reading page\n");
         return 1;
     }
 
@@ -32,14 +32,14 @@ int write_page(struct pager *pager, uint32_t page_id, const unsigned char *page)
         return 1;
     }
 
-    off_t offset = sizeof(struct db_header) + page_id * PAGE_SIZE;
+    off_t offset = (off_t)page_id * PAGE_SIZE;
 
     if (lseek(pager->fd, offset, SEEK_SET) == -1) {
         perror("lseek");
         return 1;
     }
 
-    if (write(pager->fd, page, PAGE_SIZE) < PAGE_SIZE) {
+    if (write(pager->fd, page, PAGE_SIZE) != PAGE_SIZE) {
         fprintf(stderr, "error writing page\n");
         return 1;
     }
@@ -49,9 +49,7 @@ int write_page(struct pager *pager, uint32_t page_id, const unsigned char *page)
 
 
 int allocate_page(struct pager *pager, const unsigned char *page) {
-    uint32_t new_page_count = pager->page_count + 1;
-
-    off_t offset = sizeof(struct db_header) + pager->page_count * PAGE_SIZE;
+    off_t offset = (off_t)pager->page_count * PAGE_SIZE;
 
     if (lseek(pager->fd, offset, SEEK_SET) == -1) {
         perror("lseek");
@@ -63,17 +61,7 @@ int allocate_page(struct pager *pager, const unsigned char *page) {
         return 1;
     }
 
-    if (lseek(pager->fd, offsetof(struct db_header, page_count), SEEK_SET) == -1) {
-        perror("lseek");
-        return 1;
-    }
-
-    if (write(pager->fd, &new_page_count, sizeof(new_page_count)) != sizeof(new_page_count)) {
-        fprintf(stderr, "error writing page header\n");
-        return 1;
-    }
-
-    pager->page_count = new_page_count;
+    pager->page_count++;
 
     return 0;
 }
