@@ -6,6 +6,7 @@
 struct pager {
     int fd;
     uint32_t page_count;
+    struct database_state *database;
 };
 
 int read_page(

@@ -1,5 +1,6 @@
 #include "../storage_format.h"
 #include "../database.h"
+#include "../index.h"
 #include "../pager.h"
 #include "../page.h"
 
@@ -11,6 +12,7 @@
 
 struct pager setup_db(void) {
     unlink("test.db");
+    unlink("test.db.idx");
 
     assert(initialize_database("test.db") == 0);
 
@@ -26,6 +28,7 @@ struct pager setup_db(void) {
 void close_db(struct pager *pager) {
     assert(close_database(pager) == 0);
     unlink("test.db");
+    unlink("test.db.idx");
 }
 
 
@@ -245,7 +248,51 @@ void test_delete_user(struct pager *pager) {
     printf("Delete user test passed!\n");
 }
 
+static void test_index_recovery(void) {
+    struct pager pager = setup_db();
+    struct search_result result;
+    int count = MAX_ENTRIES + 10;
+    for (int id = 1; id <= count; id++) {
+        assert(create_user(&pager, "Alice", 21) == 0);
+    }
+    assert(update_user_age(&pager, count, 42) == 0);
+    assert(delete_user(&pager, 2) == 0);
+    assert(close_database(&pager) == 0);
+
+    struct index idx;
+    struct index_entry entry;
+    assert(open_index(&idx, "test.db.idx") == 0);
+    assert(idx.root_page_id != 1);
+    assert(index_find(&idx, count, &entry) == INDEX_OK);
+    assert(close_index(&idx) == 0);
+
+    assert(open_database(&pager, "test.db") == 0);
+    assert(find_user(&pager, count, &result) == 0);
+    assert(result.page_id == entry.page_id && result.slot_index == entry.slot_index);
+    assert(result.slot.user.age == 42);
+    assert(find_user(&pager, 2, &result) != 0);
+    assert(close_database(&pager) == 0);
+
+    // Save the old tree and open the database without an index.
+    assert(rename("test.db.idx", "test.db.idx.old") == 0);
+    assert(open_database(&pager, "test.db") == 0);
+    assert(find_user(&pager, count, &result) == 0);
+    assert(find_user(&pager, 2, &result) != 0);
+    assert(create_user(&pager, "Bob", 25) == 0);
+    assert(close_database(&pager) == 0);
+
+    // Restoring an older tree must not hide the last insertion.
+    assert(rename("test.db.idx.old", "test.db.idx") == 0);
+    assert(open_database(&pager, "test.db") == 0);
+    assert(find_user(&pager, count + 1, &result) == 0);
+    assert(strcmp(result.slot.user.name, "Bob") == 0);
+    assert(find_user(&pager, 2, &result) != 0);
+    close_db(&pager);
+    puts("Indexed CRUD and recovery tests passed!");
+}
+
 int main(void) {
+    test_index_recovery();
     struct pager pager = setup_db();
     test_user_insertion(&pager);
     close_db(&pager);

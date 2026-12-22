@@ -6,6 +6,9 @@
 /tests/pager_test
 /tests/database_test
 /tests/page_test
+/tests/btree_test
+/tests/index_test
 
 # Database files
 *.db
+*.db.idx
